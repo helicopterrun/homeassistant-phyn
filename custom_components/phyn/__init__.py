@@ -109,6 +109,39 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     return True
 
 
+def resolve_device_ids(hass: HomeAssistant, entry: ConfigEntry, homes: list[dict]) -> list[str]:
+    """Return the entry's selected devices, repairing entries migrated without any.
+
+    Entries created before 1.3 never stored a device selection, so the 1.4
+    migration gives the account's primary entry an empty list and setup would
+    silently skip every device. The config and reconfigure flows refuse an empty
+    selection, so an empty list on the primary entry (unique_id == username) can
+    only come from that migration: adopt every device on the account, as those
+    older versions did, and save it so Reconfigure shows them selected.
+    """
+    device_ids: list[str] = list(entry.data.get(CONF_DEVICE_IDS) or [])
+    if device_ids or entry.unique_id != entry.data.get(CONF_USERNAME):
+        return device_ids
+
+    seen: set[str] = set()
+    for home in homes:
+        for device in home.get("devices", []):
+            did = device.get("device_id")
+            if did and did not in seen:
+                seen.add(did)
+                device_ids.append(did)
+    if device_ids:
+        _LOGGER.info(
+            "Phyn entry %s had no devices selected after migration; selecting all %d "
+            "account devices. Use Reconfigure to change this.",
+            entry.entry_id, len(device_ids),
+        )
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_DEVICE_IDS: device_ids}
+        )
+    return device_ids
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Phyn from a config entry."""
 
@@ -156,10 +189,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     _LOGGER.debug("Phyn homes: %s", homes)
 
-    device_ids: list[str] = entry.data.get(CONF_DEVICE_IDS, [])
+    device_ids = resolve_device_ids(hass, entry, homes)
 
     if not device_ids:
-        # Primary entry has no selected devices.
+        # Non-primary entry left over from the 1.4 account-scoped migration.
         _LOGGER.debug("Entry %s has no devices; skipping setup", entry.entry_id)
         return True
 
