@@ -19,6 +19,8 @@ from ..entities.base import (
     PhynTemperatureSensor,
 )
 from ..entities.pp import (
+    PP_EXTRA_SENSORS,
+    PhynDescribedSensor,
     PhynAutoShutoffModeSwitch,
     PhynAwayModeSwitch,
     PhynConsumptionSensor,
@@ -31,15 +33,25 @@ from ..entities.pp import (
     PhynValve,
 )
 from .base import PhynDevice
+from .pp_history import async_import_hourly_usage, device_timezone
 
 import math
 import time
+from datetime import timedelta
 
 if TYPE_CHECKING:
     from ..update_coordinator import PhynDataUpdateCoordinator
 
 NAME_WATER_TEMPERATURE = "Current water temperature"
 NAME_WATER_PRESSURE = "Current water pressure"
+
+# Final reset reason Phyn reports when the shutoff valve did not respond during
+# a leak test (seen on a PP2: the test is abandoned and retried).
+VALVE_FAIL_REASON = "sov_response_fail"
+# How many recent leak-test runs the valve-failure counter looks at.
+VALVE_FAIL_WINDOW = 20
+# Slow-changing endpoints (summary stats, history) refresh every N cycles.
+SLOW_UPDATE_CYCLES = 10
 
 class PhynPlusDevice(PhynDevice):
     """Phyn device object."""
@@ -76,6 +88,16 @@ class PhynPlusDevice(PhynDevice):
         self._water_usage: dict[str, Any] = {}
         self._last_known_valve_state: bool = True
         self._latest_health_test: dict[str, Any] | None = None
+        self._latest_successful_health_test: dict[str, Any] | None = None
+        self._health_tests: list[dict[str, Any]] = []
+        # Last REST get_state() payload, kept whole. MQTT overwrites the live
+        # pressure/temperature/flow dicts in _device_state with {"v","ts"},
+        # which would drop the min/max/median/percentile summary REST returns.
+        self._summary_state: dict[str, Any] = {}
+        self._usage_yesterday: dict[str, Any] = {}
+        self._usage_month: dict[str, Any] = {}
+        self._usage_year: dict[str, Any] = {}
+        self._slow_task: Any = None
         self._rt_device_state: dict[str, Any] = {}
         self._state_lock: Lock = Lock()
 
@@ -104,13 +126,14 @@ class PhynPlusDevice(PhynDevice):
             PhynTemperatureSensor(self, "temperature", NAME_WATER_TEMPERATURE),
             PhynPressureSensor(self, "pressure", NAME_WATER_PRESSURE),
             PhynValve(self),
+            *(PhynDescribedSensor(self, desc) for desc in PP_EXTRA_SENSORS),
         ]
 
     async def async_update_data(self):
         """Update data via library."""
         try:
             async with timeout(20):
-                await self._update_device_state()
+                fetched_state = await self._update_device_state()
                 await self._update_alerts()
                 await self._update_alert_events()
                 await self._update_autoshutoff()
@@ -118,8 +141,9 @@ class PhynPlusDevice(PhynDevice):
                 await self._update_consumption_data()
 
                 #Update every 10 minutes
-                if self._update_count % 10 == 0:
+                if self._update_count % SLOW_UPDATE_CYCLES == 0:
                     await self._update_device_health_tests()
+                    self._schedule_slow_refresh(refresh_summary=not fetched_state)
 
                 #Update every hour
                 if (self._update_count % 60 == 0):
@@ -176,6 +200,71 @@ class PhynPlusDevice(PhynDevice):
         if "v" in temp:
             return round(temp["v"], 2)
         return round(temp.get("mean", 0), 2)
+
+    # --- Data exposed to the extra sensors (entities/pp.py PP_EXTRA_SENSORS) ---
+
+    @property
+    def realtime_state(self) -> dict[str, Any]:
+        """Latest raw MQTT packet (rssi, ip, flow_state, packet_ts, ...)."""
+        return self._rt_device_state
+
+    @property
+    def summary_state(self) -> dict[str, Any]:
+        """Latest raw REST get_state() payload, with min/max/percentile stats."""
+        return self._summary_state
+
+    @property
+    def usage_today(self) -> dict[str, Any]:
+        return self._water_usage
+
+    @property
+    def usage_yesterday(self) -> dict[str, Any]:
+        return self._usage_yesterday
+
+    @property
+    def usage_month(self) -> dict[str, Any]:
+        return self._usage_month
+
+    @property
+    def usage_year(self) -> dict[str, Any]:
+        return self._usage_year
+
+    @property
+    def latest_health_test(self) -> dict[str, Any] | None:
+        """Newest leak-test run, successful or not."""
+        return self._latest_health_test
+
+    @property
+    def latest_successful_health_test(self) -> dict[str, Any] | None:
+        return self._latest_successful_health_test
+
+    @staticmethod
+    def health_test_end_reason(test: dict[str, Any]) -> str | None:
+        """Return the final reset reason of a leak-test run."""
+        resets = test.get("resets") or []
+        if not resets:
+            return None
+        return max(resets, key=lambda r: r.get("reset_time", 0)).get("reset_reasons")
+
+    @property
+    def recent_valve_failures(self) -> int | None:
+        """Count recent leak-test runs abandoned because the valve didn't respond."""
+        if not self._health_tests:
+            return None
+        window = self._health_tests[:VALVE_FAIL_WINDOW]
+        return sum(1 for t in window if self.health_test_end_reason(t) == VALVE_FAIL_REASON)
+
+    @property
+    def recent_valve_failure_details(self) -> dict[str, Any]:
+        window = self._health_tests[:VALVE_FAIL_WINDOW]
+        failures = [t for t in window if self.health_test_end_reason(t) == VALVE_FAIL_REASON]
+        last = failures[0] if failures else None
+        return {
+            "runs_checked": len(window),
+            "last_failure": (
+                dt_util.utc_from_timestamp(last["end_time"] / 1000).isoformat() if last else None
+            ),
+        }
 
     @property
     def scheduled_leak_test_enabled(self) -> bool | None:
@@ -322,10 +411,10 @@ class PhynPlusDevice(PhynDevice):
 
     async def _update_consumption_data(self, *_) -> None:
         """Update water consumption data from the API."""
-        today = dt_util.now().date()
+        today = dt_util.now(device_timezone(self)).date()
         duration = today.strftime("%Y/%m/%d")
         self._water_usage = await self._coordinator.api_client.device.get_consumption(
-            self._phyn_device_id, duration
+            self._phyn_device_id, duration, details=True, event_count=True, comparison=True
         )
         LOGGER.debug("Updated Phyn consumption data: %s", self._water_usage)
     
@@ -337,13 +426,19 @@ class PhynPlusDevice(PhynDevice):
             LOGGER.error("Error getting health tests: %s" % error)
             self._latest_health_test = None
             return
-        latest_test = None
         LOGGER.debug("Health data: %s" % data)
-        for test in data['data']:
-            if latest_test is None or latest_test['end_time'] < test['end_time']:
-                latest_test = test
-        
-        self._latest_health_test = latest_test        
+        tests = sorted(
+            (t for t in data.get("data", []) if t.get("end_time") is not None),
+            key=lambda t: t["end_time"],
+            reverse=True,
+        )
+        self._health_tests = tests
+        self._latest_health_test = tests[0] if tests else None
+        # A failed attempt reports is_leak=False, which is not a "no leak"
+        # result, so leak/warning sensors use the newest test that completed.
+        self._latest_successful_health_test = next(
+            (t for t in tests if t.get("is_success")), None
+        )
 
     def _update_last_known_valve_state(self) -> None:
         """Update last known valve state from device state. Must be called within _state_lock."""
@@ -351,16 +446,21 @@ class PhynPlusDevice(PhynDevice):
         if sov_status.get("v") != "Partial":
             self._last_known_valve_state = sov_status.get("v") == "Open"
 
-    async def _update_device_state(self, *_) -> None:
-        """Update the device state from the API."""
+    async def _update_device_state(self, *_) -> bool:
+        """Update the device state from the API.
+
+        Returns True when a full REST state fetch happened this cycle.
+        """
         async with self._state_lock:
             if 'last_updated' not in self._device_state or self._device_state['last_updated'] <= (math.floor(time.time()) - 60):
                 state_data = await self._coordinator.api_client.device.get_state(
                     self._phyn_device_id
                 )
+                self._summary_state = dict(state_data)
                 self._device_state.update(state_data)
                 self._device_state['last_updated'] = math.floor(time.time())
                 self._update_last_known_valve_state()
+                return True
             elif self._device_state.get("online_status", {}).get("v", "online") != "online":
                 # MQTT is delivering, so the full REST fetch above is skipped --
                 # but online_status (which drives entity availability) comes
@@ -376,8 +476,78 @@ class PhynPlusDevice(PhynDevice):
                 except RequestError as err:
                     LOGGER.debug("Could not re-check online status: %s", err)
                     return
+                self._summary_state = dict(state_data)
                 if "online_status" in state_data:
                     self._device_state["online_status"] = state_data["online_status"]
+                return True
+        return False
+
+    def _schedule_slow_refresh(self, refresh_summary: bool) -> None:
+        """Run the slow, non-critical fetches outside the coordinator timeout.
+
+        Summary stats, period usage and the statistics import add several API
+        calls; running them inline could push a cycle past the coordinator's
+        20 s limit and lose that cycle's live data.
+        """
+        if self._slow_task is not None and not self._slow_task.done():
+            return
+        self._slow_task = self._coordinator.hass.async_create_background_task(
+            self._slow_refresh(refresh_summary),
+            name=f"phyn {self._phyn_device_id} slow refresh",
+        )
+
+    async def _slow_refresh(self, refresh_summary: bool) -> None:
+        try:
+            async with timeout(60):
+                if refresh_summary:
+                    await self._update_summary_state()
+                await self._update_usage_history()
+        except Exception as err:  # pylint: disable=broad-except
+            LOGGER.debug("Slow refresh for %s failed: %s", self._phyn_device_id, err)
+            return
+        for entity in self.entities:
+            if getattr(entity, "hass", None) is not None:
+                entity.async_write_ha_state()
+
+    async def _update_summary_state(self) -> None:
+        """Refresh the REST summary stats without touching live MQTT values."""
+        try:
+            state_data = await self._coordinator.api_client.device.get_state(
+                self._phyn_device_id
+            )
+        except RequestError as err:
+            LOGGER.debug("Could not refresh summary state: %s", err)
+            return
+        self._summary_state = dict(state_data)
+        if "online_status" in state_data:
+            self._device_state["online_status"] = state_data["online_status"]
+
+    async def _update_usage_history(self) -> None:
+        """Fetch yesterday / month / year usage and import hourly statistics."""
+        now = dt_util.now(device_timezone(self))
+        api = self._coordinator.api_client.device
+        periods = {
+            "_usage_yesterday": (now - timedelta(days=1)).strftime("%Y/%m/%d"),
+            "_usage_month": now.strftime("%Y/%m"),
+            "_usage_year": now.strftime("%Y"),
+        }
+        for attr, duration in periods.items():
+            try:
+                data = await api.get_consumption(
+                    self._phyn_device_id, duration, details=True, event_count=True
+                )
+            except RequestError as err:
+                LOGGER.debug("Could not fetch usage for %s: %s", duration, err)
+                continue
+            if isinstance(data, dict):
+                setattr(self, attr, data)
+        try:
+            await async_import_hourly_usage(self, now)
+        except Exception as err:  # pylint: disable=broad-except
+            LOGGER.warning(
+                "Failed to import hourly usage statistics for %s: %s",
+                self._phyn_device_id, err,
+            )
 
     async def on_device_update(self, device_id, data):
         if device_id == self._phyn_device_id:

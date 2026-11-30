@@ -79,6 +79,9 @@
             }
         },
         "sensor": {
+            "active_flow_threshold": {
+                "name": "Active flow threshold"
+            },
             "air_temperature": {
                 "name": "Air Temperature"
             },
@@ -94,8 +97,23 @@
             "daily_consumption": {
                 "name": "Daily water usage"
             },
+            "flow_peak": {
+                "name": "Peak flow rate"
+            },
             "humidity": {
                 "name": "Humidity"
+            },
+            "ip_address": {
+                "name": "IP address"
+            },
+            "last_leak_test": {
+                "name": "Last leak test"
+            },
+            "last_leak_test_result": {
+                "name": "Last leak test result"
+            },
+            "leak_test_valve_failures": {
+                "name": "Leak test valve failures"
             },
             "pressure": {
                 "name": "Current water pressure"
@@ -106,6 +124,24 @@
             "pressure2": {
                 "name": "Average cold water pressure"
             },
+            "pressure_alert_threshold": {
+                "name": "High pressure alert threshold"
+            },
+            "pressure_max": {
+                "name": "Pressure maximum"
+            },
+            "pressure_median": {
+                "name": "Pressure median"
+            },
+            "pressure_min": {
+                "name": "Pressure minimum"
+            },
+            "pressure_p5": {
+                "name": "Pressure 5th percentile"
+            },
+            "pressure_p95": {
+                "name": "Pressure 95th percentile"
+            },
             "temperature": {
                 "name": "Current water temperature"
             },
@@ -115,8 +151,35 @@
             "temperature2": {
                 "name": "Average cold water temperature"
             },
+            "temperature_max": {
+                "name": "Water temperature maximum"
+            },
+            "temperature_min": {
+                "name": "Water temperature minimum"
+            },
+            "usage_events_today": {
+                "name": "Water use events today"
+            },
+            "usage_month": {
+                "name": "Water usage this month"
+            },
+            "usage_year": {
+                "name": "Water usage this year"
+            },
+            "usage_yesterday": {
+                "name": "Water usage yesterday"
+            },
             "water_flow_state": {
-                "name": "Water Flowing"
+                "name": "Water Flowing",
+                "state": {
+                    "high": "High",
+                    "low": "Low",
+                    "medium": "Medium",
+                    "off": "Off"
+                }
+            },
+            "wifi_signal": {
+                "name": "Wi-Fi signal"
             }
         },
         "switch": {

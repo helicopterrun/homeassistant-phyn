@@ -1,0 +1,41 @@
+{
+  "packet_version": 2,
+  "packet_ts": 1796061477800,
+  "device_id": "AABBCC000001",
+  "source": "firmware",
+  "env": "prd",
+  "last_sensor_packet_sec_ago": 0,
+  "seq_num": 39842,
+  "product_has_flow_sensor": true,
+  "product_has_pressure_temperature_sensor_1": true,
+  "product_has_pressure_temperature_sensor_2": false,
+  "product_has_sov": true,
+  "pairing_interface": "wifi",
+  "antenna": "internal",
+  "rssi": -73,
+  "ip": "192.0.2.10",
+  "active_flow_th": 0.01,
+  "sov_state": "Open",
+  "flow": {
+    "ts": 1796061477800,
+    "v": 0.083812
+  },
+  "flow_state": {
+    "ts": 1796061477800,
+    "v": "low"
+  },
+  "consumption": {
+    "ts": 1796061477800,
+    "v": 100000.0
+  },
+  "sensor_data": {
+    "pressure": {
+      "ts": 1796061477800,
+      "v": 68.796432
+    },
+    "temperature": {
+      "ts": 1796061477800,
+      "v": 69.792969
+    }
+  }
+}

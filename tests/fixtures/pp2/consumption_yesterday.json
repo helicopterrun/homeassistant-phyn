@@ -1,0 +1,14 @@
+{
+  "water_consumption": 39.5,
+  "details": {
+    "0": 2.5,
+    "8": 7.5,
+    "9": 3.5,
+    "12": 13.0,
+    "18": 3.0,
+    "20": 8.0,
+    "22": 2.0
+  },
+  "water_usage_event_count": 40,
+  "average_consumption": 100.0
+}

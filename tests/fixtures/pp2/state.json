@@ -1,0 +1,53 @@
+{
+  "sd_status": {
+    "r": "watchdog",
+    "ts": 1795867352000,
+    "v": "G"
+  },
+  "device_id": "AABBCC000001",
+  "product_code": "PP2",
+  "temperature": {
+    "max": 79.81,
+    "mean": 74.39391561522048,
+    "min": 64.34,
+    "ts": 1796058014890
+  },
+  "flow": {
+    "max": 1.5998198567041966,
+    "mean": 0.4331313793289403,
+    "min": 0.0519256645170203,
+    "ts": 1796058014890
+  },
+  "fw_version": "40905004",
+  "signal_strength": -72,
+  "online_status": {
+    "sid": "test",
+    "ts": 1795863839167,
+    "v": "online"
+  },
+  "hw_version": "0",
+  "network_name": "test-network",
+  "auto_shutoff_eligible": 100,
+  "serial_number": "TESTSERIAL",
+  "sov_status": {
+    "ts": 1795863840000,
+    "v": "Open"
+  },
+  "pressure": {
+    "max": 72.78,
+    "mean": 69.20902255314918,
+    "median": 69.5230976582551,
+    "min": 52.999623601220755,
+    "percentile5": 67.05,
+    "percentile95": 71.4,
+    "pressure_threshold_95": 73.9,
+    "ts": 1796058014890
+  },
+  "timezone": "America/Chicago",
+  "partner": "phyn",
+  "users": [
+    "pws-test"
+  ],
+  "auto_shutoff_enable": false,
+  "created_ts": 1665276311561
+}
