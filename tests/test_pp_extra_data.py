@@ -174,10 +174,10 @@ class TestUsage:
         assert sensor(device, "usage_events_today").native_value == 20
 
     def test_breakdowns_are_ordered(self, device):
-        month = sensor(device, "usage_month").extra_state_attributes["daily"]
+        month = sensor(device, "usage_month").extra_state_attributes["daily_gallons"]
         assert list(month)[:3] == ["1", "2", "3"] and list(month)[-1] == "30"
         today = sensor(device, "usage_events_today").extra_state_attributes
-        assert today["hourly"]["7"] == 12.5
+        assert today["hourly_gallons"]["7"] == 12.5
         assert today["average_consumption"] == 40.0
 
     def test_no_state_class_on_period_totals(self, device):
